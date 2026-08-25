@@ -112,6 +112,16 @@ body {
   word-break: break-word;
 }
 
+.spelling {
+  font-size: clamp(1rem, 4vw, 1.4rem);
+  font-weight: 600;
+  letter-spacing: 0.15em;
+  color: var(--muted);
+  opacity: 0.4;
+  transition: opacity 0.15s ease, color 0.15s ease;
+  word-break: break-word;
+}
+
 .definition {
   font-size: clamp(1rem, 4vw, 1.3rem);
   color: var(--muted);
@@ -121,6 +131,11 @@ body {
 }
 
 .word.speaking {
+  opacity: 1;
+  color: var(--accent);
+}
+
+.spelling.speaking {
   opacity: 1;
   color: var(--accent);
 }

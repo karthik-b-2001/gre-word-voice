@@ -5,6 +5,7 @@
 
   const els = {
     wordDisplay: document.getElementById('wordDisplay'),
+    spellingDisplay: document.getElementById('spellingDisplay'),
     definitionDisplay: document.getElementById('definitionDisplay'),
     progressText: document.getElementById('progressText'),
     progressFill: document.getElementById('progressFill'),
@@ -66,6 +67,19 @@
     }));
   }
 
+  function alphaKey(word) {
+    const firstVariant = word.split(' or ')[0].trim().toLowerCase();
+    return firstVariant.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+  }
+
+  function sortWordsAlphabetically() {
+    words.sort((a, b) => alphaKey(a.word).localeCompare(alphaKey(b.word)));
+  }
+
+  function spellOutLetters(word) {
+    return word.split(' or ')[0].trim().replace(/[^\p{L}]/gu, '').split('');
+  }
+
   function shuffledIndices(n, keepFirst) {
     const arr = Array.from({ length: n }, (_, i) => i);
     for (let i = arr.length - 1; i > 0; i--) {
@@ -108,8 +122,10 @@
   function renderWord(highlight) {
     const w = currentWord();
     els.wordDisplay.textContent = w.word;
+    els.spellingDisplay.textContent = spellOutLetters(w.word).join('-').toUpperCase();
     els.definitionDisplay.textContent = w.definition;
     els.wordDisplay.classList.toggle('speaking', highlight === 'word');
+    els.spellingDisplay.classList.toggle('speaking', highlight === 'spelling');
     els.definitionDisplay.classList.toggle('speaking', highlight === 'definition');
     updateProgressUI();
   }
@@ -140,6 +156,13 @@
 
       renderWord('word');
       await speak(spokenWord, myGen);
+      if (myGen !== generation) return;
+
+      await new Promise((r) => setTimeout(r, WORD_PAUSE_MS));
+      if (myGen !== generation) return;
+
+      renderWord('spelling');
+      await speak(spellOutLetters(w.word).join('. '), myGen);
       if (myGen !== generation) return;
 
       await new Promise((r) => setTimeout(r, WORD_PAUSE_MS));
@@ -287,6 +310,7 @@
   async function init() {
     const res = await fetch('./words.json');
     words = await res.json();
+    sortWordsAlphabetically();
 
     console.log(`GRE Vocab Podcast: loaded ${words.length} words`);
     if (words.length) {
