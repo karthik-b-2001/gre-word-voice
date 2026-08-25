@@ -4,59 +4,114 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>GRE Vocab Podcast</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Source+Serif+4:ital,opsz,wght@1,8..60,400;1,8..60,600&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet" />
 <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
-  <div class="app">
-    <header class="topbar">
-      <h1>GRE Vocab Podcast</h1>
-      <div class="progress-text" id="progressText">- / -</div>
-    </header>
+  <div class="hall">
+    <div class="board-wrap">
 
-    <div class="progress-bar-track">
-      <div class="progress-bar-fill" id="progressFill"></div>
+      <!-- INDEX / GRID VIEW -->
+      <section class="view view-grid" id="viewGrid">
+        <header class="eyebrow-bar">
+          <h1 class="wordmark">GRE Vocab Podcast</h1>
+          <div class="folio" id="gridTotal">– words</div>
+        </header>
+
+        <p class="grid-intro">Pick a letter to see its words, or play straight through from A to Z.</p>
+
+        <button class="all-tile" id="allWordsBtn" type="button">
+          <span class="all-tile-label">Play all words</span>
+          <span class="all-tile-count" id="allWordsCount">–</span>
+        </button>
+
+        <div class="letter-grid" id="letterGrid" role="list"></div>
+      </section>
+
+      <!-- LETTER LIST VIEW -->
+      <section class="view view-list" id="viewList" hidden>
+        <header class="eyebrow-bar">
+          <button class="back-btn" id="backToGridBtn" type="button" aria-label="Back to letters">←</button>
+          <h2 class="wordmark" id="listLetterTitle">A</h2>
+          <div class="folio" id="listCount">– words</div>
+        </header>
+
+        <button class="all-tile list-play-all" id="playLetterBtn" type="button">
+          <span class="all-tile-label">Play this letter</span>
+          <span class="all-tile-count" id="listLetterIcon">▶</span>
+        </button>
+
+        <ul class="word-list" id="wordList"></ul>
+      </section>
+
+      <!-- PLAYER VIEW -->
+      <section class="view view-player" id="viewPlayer" hidden>
+        <header class="eyebrow-bar">
+          <button class="back-btn" id="backToListBtn" type="button" aria-label="Back">←</button>
+          <div class="folio" id="progressText">– / –</div>
+        </header>
+
+        <main class="board" aria-live="polite">
+          <div class="board-row headword-row" id="wordRow">
+            <span class="led" aria-hidden="true"></span>
+            <div class="word" id="wordDisplay">&nbsp;</div>
+          </div>
+
+          <div class="board-row spelling-row" id="spellingRow">
+            <span class="led" aria-hidden="true"></span>
+            <div class="spelling" id="spellingDisplay"></div>
+          </div>
+
+          <div class="board-row definition-row" id="definitionRow">
+            <span class="led" aria-hidden="true"></span>
+            <div class="definition" id="definitionDisplay">&nbsp;</div>
+          </div>
+        </main>
+
+        <div class="rail-track">
+          <div class="rail-fill" id="progressFill"></div>
+        </div>
+
+        <div class="banner" id="visibilityBanner" hidden>
+          <span class="banner-tag">Notice</span>
+          Playback pauses when this tab isn't visible — reopen it to resume.
+        </div>
+
+        <section class="controls">
+          <div class="transport">
+            <button id="prevBtn" class="btn ring-btn" aria-label="Previous word">⏮</button>
+            <button id="playPauseBtn" class="btn ring-btn primary" aria-label="Play">▶</button>
+            <button id="nextBtn" class="btn ring-btn" aria-label="Next word">⏭</button>
+          </div>
+
+          <div class="switches">
+            <label class="switch">
+              <input type="checkbox" id="shuffleToggle" />
+              <span>Shuffle</span>
+            </label>
+            <label class="switch">
+              <input type="checkbox" id="repeatToggle" />
+              <span>Repeat</span>
+            </label>
+          </div>
+
+          <div class="dials">
+            <div class="field">
+              <label for="speedSlider">Speed <span id="speedValue" class="readout">1.0×</span></label>
+              <input type="range" id="speedSlider" min="0.5" max="2" step="0.1" value="1" />
+            </div>
+
+            <div class="field">
+              <label for="voiceSelect">Voice</label>
+              <select id="voiceSelect"></select>
+            </div>
+          </div>
+        </section>
+      </section>
+
     </div>
-
-    <main class="stage">
-      <div class="word-card">
-        <div class="word" id="wordDisplay">&nbsp;</div>
-        <div class="spelling" id="spellingDisplay">&nbsp;</div>
-        <div class="definition" id="definitionDisplay">&nbsp;</div>
-      </div>
-      <div class="banner" id="visibilityBanner" hidden>
-        Playback may pause when this tab loses focus or your screen locks —
-        reopen the tab/app to resume.
-      </div>
-    </main>
-
-    <section class="controls">
-      <div class="transport">
-        <button id="prevBtn" class="btn icon-btn" aria-label="Previous word">⏮</button>
-        <button id="playPauseBtn" class="btn icon-btn primary" aria-label="Play">▶</button>
-        <button id="nextBtn" class="btn icon-btn" aria-label="Next word">⏭</button>
-      </div>
-
-      <div class="toggles">
-        <label class="toggle">
-          <input type="checkbox" id="shuffleToggle" />
-          <span>Shuffle</span>
-        </label>
-        <label class="toggle">
-          <input type="checkbox" id="repeatToggle" />
-          <span>Repeat</span>
-        </label>
-      </div>
-
-      <div class="field">
-        <label for="speedSlider">Speed: <span id="speedValue">1.0x</span></label>
-        <input type="range" id="speedSlider" min="0.5" max="2" step="0.1" value="1" />
-      </div>
-
-      <div class="field">
-        <label for="voiceSelect">Voice</label>
-        <select id="voiceSelect"></select>
-      </div>
-    </section>
   </div>
 
   <script src="./app.js"></script>

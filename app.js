@@ -4,6 +4,25 @@
   const NEXT_PAUSE_MS = 800;
 
   const els = {
+    viewGrid: document.getElementById('viewGrid'),
+    viewList: document.getElementById('viewList'),
+    viewPlayer: document.getElementById('viewPlayer'),
+
+    gridTotal: document.getElementById('gridTotal'),
+    allWordsBtn: document.getElementById('allWordsBtn'),
+    allWordsCount: document.getElementById('allWordsCount'),
+    letterGrid: document.getElementById('letterGrid'),
+
+    backToGridBtn: document.getElementById('backToGridBtn'),
+    listLetterTitle: document.getElementById('listLetterTitle'),
+    listCount: document.getElementById('listCount'),
+    playLetterBtn: document.getElementById('playLetterBtn'),
+    wordList: document.getElementById('wordList'),
+
+    backToListBtn: document.getElementById('backToListBtn'),
+    wordRow: document.getElementById('wordRow'),
+    spellingRow: document.getElementById('spellingRow'),
+    definitionRow: document.getElementById('definitionRow'),
     wordDisplay: document.getElementById('wordDisplay'),
     spellingDisplay: document.getElementById('spellingDisplay'),
     definitionDisplay: document.getElementById('definitionDisplay'),
@@ -22,6 +41,10 @@
 
   let words = [];
   let voices = [];
+  let letterRanges = new Map(); // letter -> { start, end } (end exclusive), contiguous slice of `words`
+  let viewingLetter = null; // letter currently shown in the list view
+
+  let scope = { type: 'all' }; // or { type: 'letter', letter: 'B' }
 
   let state = {
     order: [],
@@ -36,6 +59,45 @@
   let generation = 0; // invalidates stale async speech chains after skip/pause/toggle
   let wasPlayingBeforeHidden = false;
 
+  function alphaKey(word) {
+    const firstVariant = word.split(' or ')[0].trim().toLowerCase();
+    return firstVariant.normalize('NFKD').replace(/[̀-ͯ]/g, '');
+  }
+
+  function sortWordsAlphabetically() {
+    words.sort((a, b) => alphaKey(a.word).localeCompare(alphaKey(b.word)));
+  }
+
+  function computeLetterRanges() {
+    letterRanges = new Map();
+    words.forEach((w, i) => {
+      const letter = alphaKey(w.word).charAt(0).toUpperCase();
+      if (!letter || letter < 'A' || letter > 'Z') return;
+      if (!letterRanges.has(letter)) {
+        letterRanges.set(letter, { start: i, end: i + 1 });
+      } else {
+        letterRanges.get(letter).end = i + 1;
+      }
+    });
+  }
+
+  function scopeIndicesFor(s) {
+    if (s.type === 'letter') {
+      const range = letterRanges.get(s.letter);
+      if (!range) return [];
+      return Array.from({ length: range.end - range.start }, (_, i) => range.start + i);
+    }
+    return Array.from({ length: words.length }, (_, i) => i);
+  }
+
+  function scopesEqual(a, b) {
+    return a.type === b.type && (a.type !== 'letter' || a.letter === b.letter);
+  }
+
+  function spellOutLetters(word) {
+    return word.split(' or ')[0].trim().replace(/[^\p{L}]/gu, '').split('');
+  }
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -45,11 +107,18 @@
       if (typeof saved.repeat === 'boolean') state.repeat = saved.repeat;
       if (typeof saved.rate === 'number') state.rate = saved.rate;
       if (typeof saved.voiceURI === 'string' || saved.voiceURI === null) state.voiceURI = saved.voiceURI;
-      if (Array.isArray(saved.order) && saved.order.length === words.length) {
-        state.order = saved.order;
+
+      let savedScope = { type: 'all' };
+      if (saved.scope && saved.scope.type === 'letter' && letterRanges.has(saved.scope.letter)) {
+        savedScope = { type: 'letter', letter: saved.scope.letter };
       }
-      if (typeof saved.index === 'number' && saved.index >= 0 && saved.index < words.length) {
-        state.index = saved.index;
+      const expectedLength = scopeIndicesFor(savedScope).length;
+      if (Array.isArray(saved.order) && saved.order.length === expectedLength && expectedLength > 0) {
+        scope = savedScope;
+        state.order = saved.order;
+        if (typeof saved.index === 'number' && saved.index >= 0 && saved.index < state.order.length) {
+          state.index = saved.index;
+        }
       }
     } catch (e) {
       // ignore corrupt storage
@@ -64,49 +133,36 @@
       repeat: state.repeat,
       rate: state.rate,
       voiceURI: state.voiceURI,
+      scope,
     }));
   }
 
-  function alphaKey(word) {
-    const firstVariant = word.split(' or ')[0].trim().toLowerCase();
-    return firstVariant.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
-  }
-
-  function sortWordsAlphabetically() {
-    words.sort((a, b) => alphaKey(a.word).localeCompare(alphaKey(b.word)));
-  }
-
-  function spellOutLetters(word) {
-    return word.split(' or ')[0].trim().replace(/[^\p{L}]/gu, '').split('');
-  }
-
-  function shuffledIndices(n, keepFirst) {
-    const arr = Array.from({ length: n }, (_, i) => i);
-    for (let i = arr.length - 1; i > 0; i--) {
+  function shuffleArray(arr, keepFirstValue) {
+    const copy = arr.slice();
+    for (let i = copy.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
-      [arr[i], arr[j]] = [arr[j], arr[i]];
+      [copy[i], copy[j]] = [copy[j], copy[i]];
     }
-    if (keepFirst !== undefined) {
-      const pos = arr.indexOf(keepFirst);
+    if (keepFirstValue !== undefined) {
+      const pos = copy.indexOf(keepFirstValue);
       if (pos > 0) {
-        [arr[0], arr[pos]] = [arr[pos], arr[0]];
+        [copy[0], copy[pos]] = [copy[pos], copy[0]];
       }
     }
-    return arr;
-  }
-
-  function sequentialIndices(n) {
-    return Array.from({ length: n }, (_, i) => i);
+    return copy;
   }
 
   function rebuildOrder(keepCurrentWord) {
-    const currentWordIndex = state.order.length ? state.order[state.index] : 0;
+    const currentWordIndex = state.order.length ? state.order[state.index] : undefined;
+    const base = scopeIndicesFor(scope);
     if (state.shuffle) {
-      state.order = shuffledIndices(words.length, keepCurrentWord ? currentWordIndex : undefined);
+      state.order = shuffleArray(base, keepCurrentWord ? currentWordIndex : undefined);
     } else {
-      state.order = sequentialIndices(words.length);
+      state.order = base;
     }
-    state.index = keepCurrentWord ? Math.max(0, state.order.indexOf(currentWordIndex)) : 0;
+    state.index = (keepCurrentWord && currentWordIndex !== undefined)
+      ? Math.max(0, state.order.indexOf(currentWordIndex))
+      : 0;
   }
 
   function currentWord() {
@@ -114,19 +170,29 @@
   }
 
   function updateProgressUI() {
-    const overallPos = state.order[state.index] + 1;
-    els.progressText.textContent = `${overallPos} / ${words.length}`;
-    els.progressFill.style.width = `${(overallPos / words.length) * 100}%`;
+    const pos = state.index + 1;
+    els.progressText.textContent = `${pos} / ${state.order.length}`;
+    els.progressFill.style.width = `${(pos / state.order.length) * 100}%`;
+  }
+
+  function renderSpellingTiles(word) {
+    els.spellingDisplay.innerHTML = '';
+    spellOutLetters(word).forEach((ch) => {
+      const tile = document.createElement('span');
+      tile.className = 'tile';
+      tile.textContent = ch.toUpperCase();
+      els.spellingDisplay.appendChild(tile);
+    });
   }
 
   function renderWord(highlight) {
     const w = currentWord();
     els.wordDisplay.textContent = w.word;
-    els.spellingDisplay.textContent = spellOutLetters(w.word).join('-').toUpperCase();
+    renderSpellingTiles(w.word);
     els.definitionDisplay.textContent = w.definition;
-    els.wordDisplay.classList.toggle('speaking', highlight === 'word');
-    els.spellingDisplay.classList.toggle('speaking', highlight === 'spelling');
-    els.definitionDisplay.classList.toggle('speaking', highlight === 'definition');
+    els.wordRow.classList.toggle('speaking', highlight === 'word');
+    els.spellingRow.classList.toggle('speaking', highlight === 'spelling');
+    els.definitionRow.classList.toggle('speaking', highlight === 'definition');
     updateProgressUI();
   }
 
@@ -149,6 +215,74 @@
     });
   }
 
+  // Spells the word aloud, lighting up each flap tile as it's spoken. Uses
+  // real TTS word-boundary events when the browser fires them, and falls
+  // back to an evenly-paced timer otherwise.
+  function speakSpelled(word, myGen) {
+    const letters = spellOutLetters(word);
+    const tiles = Array.from(els.spellingDisplay.children);
+    if (!letters.length) return Promise.resolve();
+
+    return new Promise((resolve) => {
+      if (myGen !== generation) return resolve();
+      const text = `${letters.join('. ')}.`;
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.rate = state.rate;
+      const voice = voices.find((v) => v.voiceURI === state.voiceURI);
+      if (voice) utter.voice = voice;
+
+      let idx = 0;
+      let usingBoundary = false;
+      let fallbackTimer = null;
+
+      const activate = (i) => {
+        if (myGen !== generation) return;
+        tiles.forEach((tile, ti) => tile.classList.toggle('active', ti === i));
+      };
+
+      const clearFallback = () => {
+        if (fallbackTimer) {
+          clearInterval(fallbackTimer);
+          fallbackTimer = null;
+        }
+      };
+
+      utter.onboundary = (e) => {
+        if (myGen !== generation || e.name === 'sentence') return;
+        usingBoundary = true;
+        clearFallback();
+        if (idx < letters.length) activate(idx);
+        idx += 1;
+      };
+
+      utter.onstart = () => {
+        setTimeout(() => {
+          if (usingBoundary || myGen !== generation) return;
+          const perLetterMs = Math.max(200, 420 / state.rate);
+          fallbackTimer = setInterval(() => {
+            if (myGen !== generation || idx >= letters.length) {
+              clearFallback();
+              return;
+            }
+            activate(idx);
+            idx += 1;
+          }, perLetterMs);
+        }, 250);
+      };
+
+      utter.onend = () => {
+        clearFallback();
+        tiles.forEach((tile) => tile.classList.remove('active'));
+        resolve();
+      };
+      utter.onerror = () => {
+        clearFallback();
+        resolve();
+      };
+      speechSynthesis.speak(utter);
+    });
+  }
+
   async function playLoop(myGen) {
     while (playing && myGen === generation) {
       const w = currentWord();
@@ -162,7 +296,7 @@
       if (myGen !== generation) return;
 
       renderWord('spelling');
-      await speak(spellOutLetters(w.word).join('. '), myGen);
+      await speakSpelled(w.word, myGen);
       if (myGen !== generation) return;
 
       await new Promise((r) => setTimeout(r, WORD_PAUSE_MS));
@@ -203,7 +337,7 @@
     generation += 1;
     speechSynthesis.cancel();
     setPlayingUI(false);
-    renderWord(null);
+    if (state.order.length) renderWord(null);
     saveState();
   }
 
@@ -236,6 +370,114 @@
     if (wasPlaying) {
       startPlayback();
     }
+  }
+
+  // ---- Navigation between the letter grid, a letter's word list, and the player ----
+
+  function showView(view) {
+    els.viewGrid.hidden = view !== 'grid';
+    els.viewList.hidden = view !== 'list';
+    els.viewPlayer.hidden = view !== 'player';
+  }
+
+  function renderGrid() {
+    els.gridTotal.textContent = `${words.length} words`;
+    els.allWordsCount.textContent = `${words.length}`;
+    els.letterGrid.innerHTML = '';
+    for (let i = 0; i < 26; i++) {
+      const letter = String.fromCharCode(65 + i);
+      const range = letterRanges.get(letter);
+      const count = range ? range.end - range.start : 0;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'letter-tile';
+      btn.setAttribute('role', 'listitem');
+      btn.disabled = count === 0;
+
+      const letterSpan = document.createElement('span');
+      letterSpan.textContent = letter;
+      const countSpan = document.createElement('span');
+      countSpan.className = 'count';
+      countSpan.textContent = String(count);
+      btn.append(letterSpan, countSpan);
+
+      if (count > 0) {
+        btn.addEventListener('click', () => {
+          renderLetterList(letter);
+          showView('list');
+        });
+      }
+      els.letterGrid.appendChild(btn);
+    }
+  }
+
+  function renderLetterList(letter) {
+    viewingLetter = letter;
+    const range = letterRanges.get(letter);
+    const count = range.end - range.start;
+    els.listLetterTitle.textContent = letter;
+    els.listCount.textContent = `${count} word${count === 1 ? '' : 's'}`;
+    els.wordList.innerHTML = '';
+    for (let i = range.start; i < range.end; i++) {
+      const w = words[i];
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+
+      const wordSpan = document.createElement('span');
+      wordSpan.className = 'w';
+      wordSpan.textContent = w.word;
+      const defSpan = document.createElement('span');
+      defSpan.className = 'd';
+      defSpan.textContent = w.definition;
+      btn.append(wordSpan, defSpan);
+
+      btn.addEventListener('click', () => openPlayer({ type: 'letter', letter }, i));
+      li.appendChild(btn);
+      els.wordList.appendChild(li);
+    }
+  }
+
+  function enterScope(newScope, startGlobalIndex) {
+    const isSame = scopesEqual(scope, newScope);
+    scope = newScope;
+    if (startGlobalIndex !== undefined) {
+      rebuildOrder(false);
+      const pos = state.order.indexOf(startGlobalIndex);
+      state.index = pos >= 0 ? pos : 0;
+    } else if (!isSame || !state.order.length) {
+      rebuildOrder(false);
+    }
+  }
+
+  function openPlayer(newScope, startGlobalIndex) {
+    stopPlayback();
+    enterScope(newScope, startGlobalIndex);
+    showView('player');
+    renderWord(null);
+    saveState();
+    startPlayback();
+  }
+
+  function initNav() {
+    els.allWordsBtn.addEventListener('click', () => openPlayer({ type: 'all' }));
+
+    els.backToGridBtn.addEventListener('click', () => showView('grid'));
+
+    els.playLetterBtn.addEventListener('click', () => {
+      if (viewingLetter) openPlayer({ type: 'letter', letter: viewingLetter });
+    });
+
+    els.backToListBtn.addEventListener('click', () => {
+      stopPlayback();
+      if (scope.type === 'letter') {
+        renderLetterList(scope.letter);
+        showView('list');
+      } else {
+        showView('grid');
+      }
+    });
   }
 
   function populateVoiceList() {
@@ -283,10 +525,10 @@
     });
 
     els.speedSlider.value = String(state.rate);
-    els.speedValue.textContent = `${state.rate.toFixed(1)}x`;
+    els.speedValue.textContent = `${state.rate.toFixed(1)}×`;
     els.speedSlider.addEventListener('input', () => {
       state.rate = parseFloat(els.speedSlider.value);
-      els.speedValue.textContent = `${state.rate.toFixed(1)}x`;
+      els.speedValue.textContent = `${state.rate.toFixed(1)}×`;
       saveState();
     });
 
@@ -300,7 +542,7 @@
         wasPlayingBeforeHidden = playing;
       } else if (document.visibilityState === 'visible') {
         els.visibilityBanner.hidden = false;
-        if (wasPlayingBeforeHidden && !playing) {
+        if (wasPlayingBeforeHidden && !playing && !els.viewPlayer.hidden) {
           startPlayback();
         }
       }
@@ -311,6 +553,7 @@
     const res = await fetch('./words.json');
     words = await res.json();
     sortWordsAlphabetically();
+    computeLetterRanges();
 
     console.log(`GRE Vocab Podcast: loaded ${words.length} words`);
     if (words.length) {
@@ -319,12 +562,11 @@
     }
 
     loadState();
-    if (!state.order.length) {
-      rebuildOrder(false);
-    }
 
+    initNav();
     initControls();
-    renderWord(null);
+    renderGrid();
+    showView('grid');
 
     speechSynthesis.addEventListener('voiceschanged', populateVoiceList);
     populateVoiceList();
